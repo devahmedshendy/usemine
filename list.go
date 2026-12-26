@@ -1,7 +1,6 @@
 package main
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -60,7 +59,7 @@ func listInstructions(dir string, out io.Writer) error {
 	var b strings.Builder
 	for _, repo := range slices.Sorted(maps.Keys(repos)) {
 		fmt.Fprintln(&b, repo)
-		if err := repos[repo].render(&b, root, filepath.Join(".usemine", repo), "  "); err != nil {
+		if err := repos[repo].render(&b, root, repo, "  "); err != nil {
 			return err
 		}
 		b.WriteByte('\n')
@@ -83,7 +82,7 @@ func (tree instructionTree) render(b *strings.Builder, root *os.Root, dir, prefi
 		if i == len(tree)-1 {
 			branch, indent = "└── ", "    "
 		}
-		path := filepath.Join(dir, name)
+		path := dir + "/" + name
 		b.WriteString(prefix + branch + name)
 		if child := tree[name]; child != nil {
 			b.WriteString("/\n")
@@ -92,13 +91,11 @@ func (tree instructionTree) render(b *strings.Builder, root *os.Root, dir, prefi
 			}
 			continue
 		}
-		info, err := root.Lstat(path)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-			b.WriteString(" (missing)")
-		case err != nil:
+		_, exists, err := localPath(root, path)
+		if err != nil {
 			return err
-		case !info.Mode().IsRegular():
+		}
+		if !exists {
 			b.WriteString(" (missing)")
 		}
 		b.WriteByte('\n')

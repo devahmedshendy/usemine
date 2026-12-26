@@ -75,6 +75,11 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 	if err != nil {
 		return nil, err
 	}
+	project, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer project.Close()
 	// Fetch all missing content before making any project changes.
 	type item struct{ key, text string }
 	var batch []item
@@ -89,12 +94,12 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 			return nil, fmt.Errorf("invalid instruction path %q", key)
 		}
 		if _, ok := m.Instructions[key]; ok {
-			info, err := os.Lstat(filepath.Join(dir, ".usemine", key))
-			if err == nil && info.Mode().IsRegular() {
-				continue
+			_, exists, err := localPath(project, key)
+			if err != nil {
+				return nil, err
 			}
-			if !errors.Is(err, fs.ErrNotExist) {
-				return nil, fmt.Errorf("check existing installation of %s", key)
+			if exists {
+				continue
 			}
 			// Restore the recorded revision, not a newer upstream version.
 			f.SHA = m.Instructions[key].SHA

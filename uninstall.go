@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
@@ -19,33 +17,6 @@ import (
 type localSelection struct {
 	root    *os.Root
 	missing map[string]bool
-}
-
-// Never follow a link in a tracked path, including the .usemine directory.
-func localPath(root *os.Root, key string) (string, bool, error) {
-	if !fs.ValidPath(key) || strings.Count(key, "/") < 2 || clean(key) != key ||
-		strings.ContainsAny(key, "\\:\n\r") || strings.Contains(strings.ToLower("/"+key+"/"), "/.git/") {
-		return "", false, fmt.Errorf("invalid instruction path %q", key)
-	}
-	parts := strings.Split(".usemine/"+key, "/")
-	path := ""
-	for i, part := range parts {
-		path = filepath.Join(path, part)
-		info, err := root.Lstat(path)
-		if errors.Is(err, fs.ErrNotExist) {
-			return "", false, nil
-		}
-		if err != nil {
-			return "", false, err
-		}
-		if i == len(parts)-1 && info.Mode().IsRegular() {
-			return path, true, nil
-		}
-		if !info.IsDir() || i == len(parts)-1 {
-			return "", false, fmt.Errorf("unexpected file type at %s", path)
-		}
-	}
-	return "", false, nil
 }
 
 func (l *localSelection) label(key string) string {
@@ -137,7 +108,18 @@ func runUninstall(ctx context.Context, dir string) error {
 	if err := uninstall(dir, b.local, chosen); err != nil {
 		return err
 	}
-	fmt.Printf("Uninstalled %d\n", len(chosen))
+	return reportUninstall(os.Stdout, chosen)
+}
+
+func reportUninstall(out io.Writer, chosen []file) error {
+	if _, err := fmt.Fprintf(out, "Uninstalled %d\n", len(chosen)); err != nil {
+		return err
+	}
+	for _, f := range chosen {
+		if _, err := fmt.Fprintln(out, "  ✓", f.Name); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
