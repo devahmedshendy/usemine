@@ -16,6 +16,12 @@ import (
 func main() {
 	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true}
 	root.AddCommand(&cobra.Command{
+		Use: "list", Short: "List tracked instructions in the current project", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return listInstructions(".", cmd.OutOrStdout())
+		},
+	})
+	root.AddCommand(&cobra.Command{
 		Use: "search OWNER/REPOSITORY", Short: "Search, preview and install Markdown files in a public GitHub repository",
 		Example: "  usemine search devahmedshendy/instructions", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
