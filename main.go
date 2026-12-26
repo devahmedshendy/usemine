@@ -16,7 +16,7 @@ import (
 func main() {
 	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true}
 	root.AddCommand(&cobra.Command{
-		Use: "search OWNER/REPOSITORY", Short: "Search and preview Markdown files in a public GitHub repository",
+		Use: "search OWNER/REPOSITORY", Short: "Search, preview and install Markdown files in a public GitHub repository",
 		Example: "  usemine search devahmedshendy/instructions", Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithCancel(cmd.Context())
@@ -27,7 +27,7 @@ func main() {
 				return err
 			}
 			if len(files) == 0 {
-				return fmt.Errorf("no Markdown files in the root of %s", repo)
+				return fmt.Errorf("no Markdown files in %s", repo)
 			}
 			if !term.IsTerminal(os.Stdout.Fd()) {
 				for _, f := range files {
@@ -38,8 +38,31 @@ func main() {
 			if !term.IsTerminal(os.Stdin.Fd()) {
 				return errors.New("interactive search requires a terminal on stdin")
 			}
-			_, err = tea.NewProgram(newBrowser(ctx, gh, repo, files)).Run()
-			return err
+			m := newBrowser(ctx, gh, repo, files)
+			if _, err = tea.NewProgram(m).Run(); err != nil || !m.confirmed {
+				return err
+			}
+			var chosen []file
+			for _, f := range files {
+				if m.selected[f.Name] {
+					chosen = append(chosen, f)
+				}
+			}
+			fmt.Printf("Installing %d in .usemine/%s/…\n", len(chosen), repo)
+			added, err := install(".", repo, chosen, func(f file) (string, error) {
+				if text, ok := m.cache[f.SHA]; ok {
+					return text, nil
+				}
+				return gh.blob(ctx, repo, f)
+			})
+			if err != nil {
+				return err
+			}
+			fmt.Printf("Installed %d · Already installed %d\n", len(added), len(chosen)-len(added))
+			for _, name := range added {
+				fmt.Println("  ✓", name)
+			}
+			return nil
 		},
 	})
 	if err := root.Execute(); err != nil {

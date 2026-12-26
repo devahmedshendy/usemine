@@ -23,6 +23,8 @@ type browser struct {
 	pane                  viewport.Model
 	cache                 map[string]string
 	pending               map[string]bool
+	selected              map[string]bool
+	confirmed             bool
 	previewText           string
 }
 type focus file
@@ -35,7 +37,7 @@ func newBrowser(ctx context.Context, gh github, repo string, files []file) *brow
 	m := &browser{
 		ctx: ctx, gh: gh, repo: repo, files: files, results: files,
 		input: textinput.New(), pane: viewport.New(),
-		cache: make(map[string]string), pending: make(map[string]bool),
+		cache: make(map[string]string), pending: make(map[string]bool), selected: make(map[string]bool),
 	}
 	m.input.Placeholder = "Filter by name"
 	m.input.Prompt = "Search  "
@@ -60,7 +62,7 @@ func (m *browser) selectFile() tea.Cmd {
 	}
 	f := m.results[m.cursor]
 	if text, ok := m.cache[f.SHA]; ok {
-		m.show(text)
+		m.show(clean(text))
 		return nil
 	}
 	m.show("Loading…")
@@ -85,7 +87,7 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pending[v.SHA] = true
 		return m, func() tea.Msg {
-			s, err := m.gh.preview(m.ctx, m.repo, file(v))
+			s, err := m.gh.blob(m.ctx, m.repo, file(v))
 			return loaded{v.SHA, s, err}
 		}
 	case loaded:
@@ -97,11 +99,27 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if v.err != nil {
 				m.show("Preview unavailable: " + v.err.Error())
 			} else {
-				m.show(v.text)
+				m.show(clean(v.text))
 			}
 		}
 	case tea.KeyPressMsg:
 		switch v.Code {
+		case tea.KeySpace:
+			if len(m.results) > 0 {
+				name := m.results[m.cursor].Name
+				if m.selected[name] {
+					delete(m.selected, name)
+				} else {
+					m.selected[name] = true
+				}
+			}
+			return m, nil
+		case tea.KeyEnter:
+			if len(m.selected) == 0 {
+				return m, nil
+			}
+			m.confirmed = true
+			return m, tea.Quit
 		case tea.KeyEsc:
 			return m, tea.Quit
 		case tea.KeyUp, tea.KeyDown:
@@ -125,9 +143,7 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.String() == "ctrl+c" {
 			return m, tea.Quit
 		}
-		if v.String() == "/" {
-			return m, nil
-		}
+
 	}
 	old := m.input.Value()
 	var cmd tea.Cmd
@@ -146,7 +162,7 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *browser) left() int { return min(40, m.width*5/12) }
+func (m *browser) left() int { return min(48, m.width*9/20) }
 
 var accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#55DCC8")).Bold(true)
 var subtle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9099AC"))
@@ -165,7 +181,11 @@ func (m *browser) View() tea.View {
 		if strings.HasSuffix(name, ".md") {
 			name = strings.TrimSuffix(name, ".md")
 		}
-		label := ansi.Truncate(strings.ReplaceAll(name, "\n", " "), w-3, "…")
+		mark := "○ "
+		if m.selected[m.results[i].Name] {
+			mark = "✓ "
+		}
+		label := mark + ansi.Truncate(strings.ReplaceAll(name, "\n", " "), w-5, "…")
 		if i == m.cursor {
 			rows = append(rows, accent.Render("› "+label))
 		} else {
@@ -173,11 +193,18 @@ func (m *browser) View() tea.View {
 		}
 	}
 	left := lipgloss.NewStyle().Width(w).Render(strings.Join(rows, "\n"))
-	right := accent.Render("Preview") + "\n" + m.pane.View()
+	heading := "Preview"
+	if len(m.results) > 0 {
+		heading += "  " + strings.ReplaceAll(clean(m.results[m.cursor].Name), "\n", " ")
+	}
+	right := accent.Render(ansi.Truncate(heading, m.pane.Width(), "…")) + "\n" + m.pane.View()
 	divider := subtle.Render(strings.TrimSuffix(strings.Repeat(" │  \n", h+1), "\n"))
-	help := "↑↓ Move   PgUp/PgDn Scroll   Esc Quit"
-	if m.width >= 72 {
-		help = "Type to filter   ↑↓ Move   PgUp/PgDn Scroll preview   Esc Quit"
+	help := fmt.Sprintf("%d selected  Space select  Enter install  Esc quit", len(m.selected))
+	if m.width < 54 {
+		help = fmt.Sprintf("%d ✓  Space select  Enter install  Esc quit", len(m.selected))
+	}
+	if m.width >= 78 {
+		help += "  ↑↓ move  PgUp/PgDn scroll"
 	}
 	v.Content = accent.Render("UseMine") + "   " + ansi.Truncate(m.repo, m.width-11, "…") + "\n" +
 		m.input.View() + "\n\n" + lipgloss.JoinHorizontal(lipgloss.Top, left, divider, right) + "\n\n" + subtle.Render(help)

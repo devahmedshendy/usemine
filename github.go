@@ -18,7 +18,8 @@ type github struct {
 }
 
 type file struct {
-	Name, Type, SHA string
+	Name            string `json:"path"`
+	Type, Mode, SHA string
 	Size            int64
 }
 
@@ -56,21 +57,28 @@ func (g github) list(ctx context.Context, name string) (string, []file, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".usemine") {
 		repo += ".usemine"
 	}
-	body, err := g.get(ctx, repo+"/contents/", "application/vnd.github+json")
+	body, err := g.get(ctx, repo+"/git/trees/HEAD?recursive=1", "application/vnd.github+json")
 	if errors.Is(err, missing) && repo != name {
 		repo = name
-		body, err = g.get(ctx, repo+"/contents/", "application/vnd.github+json")
+		body, err = g.get(ctx, repo+"/git/trees/HEAD?recursive=1", "application/vnd.github+json")
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("cannot open %s: %w", name, err)
 	}
 	defer body.Close()
-	var entries, files []file
+	var entries struct {
+		Tree      []file
+		Truncated bool
+	}
+	var files []file
 	if err = json.NewDecoder(body).Decode(&entries); err != nil {
 		return "", nil, err
 	}
-	for _, f := range entries {
-		if f.Type == "file" && strings.HasSuffix(strings.ToLower(f.Name), ".md") {
+	if entries.Truncated {
+		return "", nil, errors.New("GitHub returned an incomplete repository tree")
+	}
+	for _, f := range entries.Tree {
+		if f.Type == "blob" && (f.Mode == "100644" || f.Mode == "100755") && strings.HasSuffix(strings.ToLower(f.Name), ".md") {
 			files = append(files, f)
 		}
 	}
@@ -87,10 +95,10 @@ func clean(s string) string {
 	}, strings.ReplaceAll(s, "\t", "    "))
 }
 
-func (g github) preview(ctx context.Context, repo string, f file) (string, error) {
+func (g github) blob(ctx context.Context, repo string, f file) (string, error) {
 	const limit = 1 << 20
 	if f.Size > limit {
-		return "", errors.New("preview limited to 1 MiB")
+		return "", errors.New("instruction exceeds 1 MiB")
 	}
 	// Read the listed revision even if the default branch has moved.
 	body, err := g.get(ctx, repo+"/git/blobs/"+f.SHA, "application/vnd.github.raw+json")
@@ -103,7 +111,7 @@ func (g github) preview(ctx context.Context, repo string, f file) (string, error
 		return "", err
 	}
 	if len(b) > limit {
-		return "", errors.New("preview limited to 1 MiB")
+		return "", errors.New("instruction exceeds 1 MiB")
 	}
-	return clean(string(b)), nil
+	return string(b), nil
 }

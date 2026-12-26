@@ -19,13 +19,16 @@ func TestRepositoryAndPreview(t *testing.T) {
 	for _, name := range []string{"owner/lib", "owner/lib.usemine", "owner/plain"} {
 		t.Run(name, func(t *testing.T) {
 			gh := github{&http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+				if strings.Contains(req.URL.Path, "/trees/") && req.URL.Query().Get("recursive") != "1" {
+					t.Fatal("expected recursive search")
+				}
 				status := 200
 				text := ""
 				switch req.URL.Path {
-				case "/repos/owner/plain.usemine/contents/":
+				case "/repos/owner/plain.usemine/git/trees/HEAD":
 					status = 404
-				case "/repos/owner/lib.usemine/contents/", "/repos/owner/plain/contents/":
-					text = `[{"name":"test.MD","type":"file","sha":"abc"},{"name":"x.md","type":"dir"},{"name":"go.mod","type":"file"}]`
+				case "/repos/owner/lib.usemine/git/trees/HEAD", "/repos/owner/plain/git/trees/HEAD":
+					text = `{"tree":[{"path":"roles/test.MD","type":"blob","mode":"100644","sha":"abc"},{"path":"x.md","type":"tree"},{"path":"link.md","type":"blob","mode":"120000"},{"path":"go.mod","type":"blob","mode":"100644"}]}`
 				case "/repos/owner/lib.usemine/git/blobs/abc", "/repos/owner/plain/git/blobs/abc":
 					if req.Header.Get("Accept") != "application/vnd.github.raw+json" {
 						t.Error("expected raw Markdown")
@@ -37,11 +40,11 @@ func TestRepositoryAndPreview(t *testing.T) {
 				return &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(text))}, nil
 			})}, "https://example.test"}
 			repo, files, err := gh.list(t.Context(), name)
-			if err != nil || len(files) != 1 || files[0].Name != "test.MD" {
+			if err != nil || len(files) != 1 || files[0].Name != "roles/test.MD" {
 				t.Fatal(repo, files, err)
 			}
-			s, err := gh.preview(t.Context(), repo, files[0])
-			if err != nil || strings.ContainsAny(s, "\x1b\a") || !strings.Contains(s, "Hello") {
+			s, err := gh.blob(t.Context(), repo, files[0])
+			if err != nil || strings.ContainsAny(clean(s), "\x1b\a") || !strings.Contains(s, "Hello") {
 				t.Fatal(s, err)
 			}
 		})
