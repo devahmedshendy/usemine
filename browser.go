@@ -25,6 +25,8 @@ type browser struct {
 	pending               map[string]bool
 	selected              map[string]bool
 	confirmed             bool
+	local                 *localSelection
+	reviewing             bool
 	previewText           string
 }
 type focus file
@@ -45,6 +47,16 @@ func newBrowser(ctx context.Context, gh github, repo string, files []file) *brow
 	return m
 }
 
+func (m *browser) chosen() []file {
+	var chosen []file
+	for _, f := range m.files {
+		if m.selected[f.Name] {
+			chosen = append(chosen, f)
+		}
+	}
+	return chosen
+}
+
 func (m *browser) Init() tea.Cmd { return tea.Batch(m.input.Focus(), m.selectFile()) }
 
 func (m *browser) show(text string) {
@@ -61,6 +73,10 @@ func (m *browser) selectFile() tea.Cmd {
 		return nil
 	}
 	f := m.results[m.cursor]
+	if m.local != nil {
+		m.show(m.local.preview(f.Name))
+		return nil
+	}
 	if text, ok := m.cache[f.SHA]; ok {
 		m.show(clean(text))
 		return nil
@@ -75,7 +91,11 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = v.Width, v.Height
 		m.input.SetWidth(max(1, v.Width-12))
-		m.pane.SetWidth(max(1, v.Width-m.left()-5))
+		if m.reviewing {
+			m.pane.SetWidth(max(1, v.Width))
+		} else {
+			m.pane.SetWidth(max(1, v.Width-m.left()-5))
+		}
 		m.pane.SetHeight(max(1, v.Height-6))
 		m.show(m.previewText)
 	case focus:
@@ -103,6 +123,9 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.KeyPressMsg:
+		if m.reviewing {
+			return m, m.reviewKey(v)
+		}
 		switch v.Code {
 		case tea.KeySpace:
 			if len(m.results) > 0 {
@@ -116,6 +139,17 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case tea.KeyEnter:
 			if len(m.selected) == 0 {
+				return m, nil
+			}
+			if m.local != nil {
+				m.reviewing = true
+				m.pane.SetWidth(max(1, m.width))
+				m.pane.GotoTop()
+				var lines []string
+				for _, f := range m.chosen() {
+					lines = append(lines, m.local.label(f.Name))
+				}
+				m.show(strings.Join(lines, "\n"))
 				return m, nil
 			}
 			m.confirmed = true
@@ -173,25 +207,15 @@ func (m *browser) View() tea.View {
 	if m.width < 48 || m.height < 10 {
 		return v
 	}
-	w, h := m.left(), m.pane.Height()
-	start := max(0, m.cursor-h+1)
-	rows := []string{accent.Render(ansi.Truncate(fmt.Sprintf("Instructions  %d/%d", len(m.results), len(m.files)), w, "…"))}
-	for i := start; i < min(start+h, len(m.results)); i++ {
-		name := clean(m.results[i].Name)
-		if strings.HasSuffix(name, ".md") {
-			name = strings.TrimSuffix(name, ".md")
-		}
-		mark := "○ "
-		if m.selected[m.results[i].Name] {
-			mark = "✓ "
-		}
-		label := mark + ansi.Truncate(strings.ReplaceAll(name, "\n", " "), w-5, "…")
-		if i == m.cursor {
-			rows = append(rows, accent.Render("› "+label))
-		} else {
-			rows = append(rows, "  "+label)
-		}
+	if m.reviewing {
+		v.Content = accent.Render("UseMine   Uninstall") + "\n\n" + m.pane.View() + "\n\n" +
+			accent.Render(fmt.Sprintf("Remove selected instructions (%d)? [y/N]", len(m.selected))) + "\n" +
+			subtle.Render("↑↓ scroll  Esc cancel")
+		return v
 	}
+	w, h := m.left(), m.pane.Height()
+	rows := []string{accent.Render(ansi.Truncate(fmt.Sprintf("Instructions  %d/%d", len(m.results), len(m.files)), w, "…"))}
+	rows = append(rows, m.instructionRows(w, h)...)
 	left := lipgloss.NewStyle().Width(w).Render(strings.Join(rows, "\n"))
 	heading := "Preview"
 	if len(m.results) > 0 {
@@ -199,9 +223,13 @@ func (m *browser) View() tea.View {
 	}
 	right := accent.Render(ansi.Truncate(heading, m.pane.Width(), "…")) + "\n" + m.pane.View()
 	divider := subtle.Render(strings.TrimSuffix(strings.Repeat(" │  \n", h+1), "\n"))
-	help := fmt.Sprintf("%d selected  Space select  Enter install  Esc quit", len(m.selected))
+	action := "install"
+	if m.local != nil {
+		action = "review"
+	}
+	help := fmt.Sprintf("%d selected  Space select  Enter %s  Esc quit", len(m.selected), action)
 	if m.width < 54 {
-		help = fmt.Sprintf("%d ✓  Space select  Enter install  Esc quit", len(m.selected))
+		help = fmt.Sprintf("%d ✓  Space select  Enter %s  Esc quit", len(m.selected), action)
 	}
 	if m.width >= 78 {
 		help += "  ↑↓ move  PgUp/PgDn scroll"
@@ -209,4 +237,73 @@ func (m *browser) View() tea.View {
 	v.Content = accent.Render("UseMine") + "   " + ansi.Truncate(m.repo, m.width-11, "…") + "\n" +
 		m.input.View() + "\n\n" + lipgloss.JoinHorizontal(lipgloss.Top, left, divider, right) + "\n\n" + subtle.Render(help)
 	return v
+}
+
+// Keep the full key for selection and filtering. Only the list splits it for display.
+func (m *browser) displayPath(i int) (repo, name string) {
+	key := m.results[i].Name
+	if m.local == nil {
+		return "", strings.ReplaceAll(clean(key), "\n", " ")
+	}
+	parts := strings.SplitN(key, "/", 3)
+	return parts[0] + "/" + parts[1], parts[2]
+}
+
+func (m *browser) instructionRows(w, h int) []string {
+	if len(m.results) == 0 {
+		return nil
+	}
+	// Count headers separately so the first visible group always has a title.
+	start := m.cursor
+	repo, _ := m.displayPath(start)
+	used := 1
+	if repo != "" {
+		used++
+	}
+	for start > 0 && used < h {
+		prev, _ := m.displayPath(start - 1)
+		used++
+		if prev != repo {
+			used++
+		}
+		if used > h {
+			break
+		}
+		start--
+		repo = prev
+	}
+
+	var rows []string
+	last := ""
+	for i := start; i < len(m.results) && len(rows) < h; i++ {
+		repo, name := m.displayPath(i)
+		if repo != last {
+			if len(rows)+2 > h {
+				break
+			}
+			rows = append(rows, subtle.Render(ansi.Truncate("▼ "+repo, w, "…")))
+			last = repo
+		}
+		key := m.results[i].Name
+		name = strings.TrimSuffix(name, ".md")
+		mark := "○ "
+		if m.selected[key] {
+			mark = "✓ "
+		}
+		if m.local != nil {
+			if m.local.missing[key] {
+				name += " (missing)"
+			}
+			if n := ansi.StringWidth(name) - (w - 6); n > 0 {
+				name = ansi.TruncateLeft(name, n, "…")
+			}
+		}
+		label := mark + ansi.Truncate(name, w-5, "…")
+		if i == m.cursor {
+			rows = append(rows, accent.Render("› "+label))
+		} else {
+			rows = append(rows, "  "+label)
+		}
+	}
+	return rows
 }

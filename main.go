@@ -16,6 +16,12 @@ import (
 func main() {
 	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true}
 	root.AddCommand(&cobra.Command{
+		Use: "uninstall", Short: "Select and remove tracked instructions from the current project", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runUninstall(cmd.Context(), ".")
+		},
+	})
+	root.AddCommand(&cobra.Command{
 		Use: "list", Short: "List tracked instructions in the current project", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return listInstructions(".", cmd.OutOrStdout())
@@ -48,12 +54,7 @@ func main() {
 			if _, err = tea.NewProgram(m).Run(); err != nil || !m.confirmed {
 				return err
 			}
-			var chosen []file
-			for _, f := range files {
-				if m.selected[f.Name] {
-					chosen = append(chosen, f)
-				}
-			}
+			chosen := m.chosen()
 			fmt.Printf("Installing %d in .usemine/%s/…\n", len(chosen), repo)
 			added, err := install(".", repo, chosen, func(f file) (string, error) {
 				if text, ok := m.cache[f.SHA]; ok {
