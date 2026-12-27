@@ -15,12 +15,16 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// GoReleaser injects the release or snapshot version at link time.
+var version = "dev"
+
 func publicGitHub() github {
 	return github{&http.Client{Timeout: 15 * time.Second}, "https://api.github.com"}
 }
 
 func main() {
-	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true, SilenceErrors: true}
+	root := &cobra.Command{Use: "usemine", Version: version, Short: "Browse agent instructions", SilenceUsage: true, SilenceErrors: true}
+	root.SetVersionTemplate("{{.Name}} {{.Version}}\n")
 	root.AddCommand(&cobra.Command{
 		Use: "outdated", Short: "Check for changes and optionally inspect individual instructions", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
