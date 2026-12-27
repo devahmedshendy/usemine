@@ -125,8 +125,16 @@ func readManifest(path string) (manifest, error) {
 	return existing, nil
 }
 
-func writeManifest(dir string, m manifest) error {
+func encodeManifest(m manifest) ([]byte, error) {
 	data, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(data, '\n'), nil
+}
+
+func writeManifest(dir string, m manifest) error {
+	data, err := encodeManifest(m)
 	if err != nil {
 		return err
 	}
@@ -135,7 +143,7 @@ func writeManifest(dir string, m manifest) error {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, writeErr := tmp.Write(append(data, '\n'))
+	_, writeErr := tmp.Write(data)
 	if err = errors.Join(writeErr, tmp.Close()); err != nil {
 		return err
 	}

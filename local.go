@@ -12,8 +12,7 @@ import (
 
 // Never follow a link in a tracked path, including the .usemine directory.
 func localPath(root *os.Root, key string) (string, bool, error) {
-	if !fs.ValidPath(key) || strings.Count(key, "/") < 2 || clean(key) != key ||
-		strings.ContainsAny(key, "\\:\n\r") || strings.Contains(strings.ToLower("/"+key+"/"), "/.git/") {
+	if !validInstructionKey(key) {
 		return "", false, fmt.Errorf("invalid instruction path %q", key)
 	}
 	parts := strings.Split(".usemine/"+key, "/")
@@ -64,4 +63,9 @@ func previewCurrent(root *os.Root, key string) (string, string, error) {
 	}
 	defer unlock()
 	return readCurrent(root, key)
+}
+
+func validInstructionKey(key string) bool {
+	return fs.ValidPath(key) && strings.Count(key, "/") >= 2 && clean(key) == key &&
+		!strings.ContainsAny(key, "\\:\n\r") && !strings.Contains(strings.ToLower("/"+key+"/"), "/.git/")
 }
