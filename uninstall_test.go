@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -204,4 +205,12 @@ func TestGroupedInstructions(t *testing.T) {
 	if rows(12) != "" {
 		t.Fatal(rows(12))
 	}
+}
+
+func uninstallBrowser(ctx context.Context, root *os.Root, m manifest) (*browser, error) {
+	missing, err := missingFiles(root, m)
+	if err != nil {
+		return nil, err
+	}
+	return newUninstallBrowser(ctx, root, m, missing), nil
 }

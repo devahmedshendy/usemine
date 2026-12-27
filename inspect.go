@@ -139,7 +139,7 @@ func (b *browser) showContent(f file, text string) {
 		b.show("Recorded revision\n\n" + clean(text))
 		return
 	}
-	_, old, err := readCurrent(b.local.root, f.Name)
+	_, old, err := previewCurrent(b.local.root, f.Name)
 	if err != nil {
 		s.action = "Retry"
 		b.show(clean(err.Error()))

@@ -56,3 +56,12 @@ func readCurrent(root *os.Root, key string) (string, string, error) {
 	}
 	return path, string(data), err
 }
+
+func previewCurrent(root *os.Root, key string) (string, string, error) {
+	unlock, err := tryProjectLock(root.Name())
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
+	return readCurrent(root, key)
+}

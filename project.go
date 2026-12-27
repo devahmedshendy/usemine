@@ -12,25 +12,37 @@ import (
 	"strings"
 )
 
+var errProjectBusy = errors.New("another UseMine operation is using this project; try again when it finishes")
+
 type projectState struct {
+	unlock   func()
 	dir      string
 	root     *os.Root
 	manifest manifest
 }
 
 func openProjectState(dir string) (*projectState, error) {
+	unlock, err := tryProjectLock(dir)
+	if err != nil {
+		return nil, err
+	}
 	m, err := readManifest(filepath.Join(dir, "usemine.json"))
 	if err != nil {
+		unlock()
 		return nil, err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
+		unlock()
 		return nil, err
 	}
-	return &projectState{dir: dir, root: root, manifest: m}, nil
+	return &projectState{unlock: unlock, dir: dir, root: root, manifest: m}, nil
 }
 
-func (s *projectState) close()      { s.root.Close() }
+func (s *projectState) close() {
+	s.root.Close()
+	s.unlock()
+}
 func (s *projectState) save() error { return writeManifest(s.dir, s.manifest) }
 
 // Open fresh state only after confirmation. Nested operations such as

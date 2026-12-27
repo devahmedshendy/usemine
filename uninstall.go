@@ -25,6 +25,11 @@ func (l *localSelection) preview(key string) string {
 	if l.missing[key] {
 		return "Missing locally. Only the tracking entry will be removed."
 	}
+	unlock, err := tryProjectLock(l.root.Name())
+	if err != nil {
+		return clean(err.Error())
+	}
+	defer unlock()
 	f, err := l.root.Open(filepath.Join(".usemine", key))
 	if err != nil {
 		return "Preview unavailable."
@@ -37,11 +42,7 @@ func (l *localSelection) preview(key string) string {
 	return clean(string(data))
 }
 
-func uninstallBrowser(ctx context.Context, root *os.Root, m manifest) (*browser, error) {
-	missing, err := missingFiles(root, m)
-	if err != nil {
-		return nil, err
-	}
+func newUninstallBrowser(ctx context.Context, root *os.Root, m manifest, missing map[string]bool) *browser {
 	local := &localSelection{root: root, missing: missing}
 	var files []file
 	for _, key := range slices.Sorted(maps.Keys(m.Instructions)) {
@@ -50,7 +51,7 @@ func uninstallBrowser(ctx context.Context, root *os.Root, m manifest) (*browser,
 	b := newBrowser(ctx, github{}, "Uninstall", files)
 	local.titles = repositoryHeadings(slices.Collect(maps.Keys(m.Instructions)))
 	b.local = local
-	return b, nil
+	return b
 }
 
 func (m *browser) reviewKey(k tea.KeyPressMsg) tea.Cmd {
@@ -76,22 +77,23 @@ func (m *browser) reviewKey(k tea.KeyPressMsg) tea.Cmd {
 }
 
 func runUninstall(ctx context.Context, dir string) error {
-	state, err := openProjectState(dir)
+	m, missing, err := readInventory(dir)
 	if err != nil {
 		return err
 	}
-	defer state.close()
-	if len(state.manifest.Instructions) == 0 {
+	if len(m.Instructions) == 0 {
 		fmt.Println("No instructions installed.")
 		return nil
 	}
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		return errors.New("uninstall requires an interactive terminal")
 	}
-	b, err := uninstallBrowser(ctx, state.root, state.manifest)
+	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
+	defer root.Close()
+	b := newUninstallBrowser(ctx, root, m, missing)
 	if _, err = tea.NewProgram(b).Run(); err != nil || !b.confirmed {
 		return err
 	}
