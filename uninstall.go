@@ -148,32 +148,3 @@ func (s *projectState) uninstall(missingAtReview map[string]bool, chosen []file)
 	}
 	return removeBatch(s.dir, s.root, paths, s.save)
 }
-
-func removeBatch(dir string, root *os.Root, paths []string, commit func() error) error {
-	stage, err := os.MkdirTemp(dir, ".usemine-remove-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(stage)
-	var moved []string
-	rollback := func(cause error) error {
-		for i, tmp := range moved {
-			cause = errors.Join(cause, root.Rename(tmp, paths[i]))
-		}
-		return cause
-	}
-	for i, path := range paths {
-		tmp := filepath.Join(filepath.Base(stage), fmt.Sprint(i))
-		if err := root.Rename(path, tmp); err != nil {
-			return rollback(err)
-		}
-		moved = append(moved, tmp)
-	}
-	if err := commit(); err != nil {
-		return rollback(err)
-	}
-	for _, tmp := range moved {
-		err = errors.Join(err, root.Remove(tmp))
-	}
-	return err
-}

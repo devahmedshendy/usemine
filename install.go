@@ -2,11 +2,8 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io/fs"
-	"os"
-	"path/filepath"
 	"strings"
 )
 
@@ -26,7 +23,7 @@ func installWithProgress(ctx context.Context, dir, repo string, files []file, fe
 
 func (s *projectState) install(ctx context.Context, repo string, files []file, fetch func(file) (string, error), p *progress) ([]string, error) {
 	// Fetch all missing content before making any project changes.
-	type item struct{ key, text string }
+
 	var needed []file
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -52,7 +49,7 @@ func (s *projectState) install(ctx context.Context, repo string, files []file, f
 		}
 		needed = append(needed, f)
 	}
-	batch := make([]item, 0, len(needed))
+	batch := make([]fileWrite, 0, len(needed))
 	for i, f := range needed {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -63,7 +60,7 @@ func (s *projectState) install(ctx context.Context, repo string, files []file, f
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
 		}
-		batch = append(batch, item{key, text})
+		batch = append(batch, fileWrite{key, text})
 		s.manifest.Instructions[key] = revision{f.SHA}
 	}
 	if len(batch) == 0 {
@@ -73,49 +70,5 @@ func (s *projectState) install(ctx context.Context, repo string, files []file, f
 		return nil, err
 	}
 	p.show("Installing instructions…", 0, 0, "")
-	base := filepath.Join(s.dir, ".usemine")
-	if err := os.Mkdir(base, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
-		return nil, err
-	}
-	info, err := os.Lstat(base)
-	if err != nil || !info.IsDir() {
-		return nil, errors.New(".usemine must be a directory, not a symlink")
-	}
-	root, err := os.OpenRoot(base)
-	if err != nil {
-		return nil, err
-	}
-	defer root.Close()
-	var added []string
-	rollback := func(cause error) ([]string, error) {
-		for _, key := range added {
-			cause = errors.Join(cause, root.Remove(filepath.FromSlash(key)))
-		}
-		return nil, cause
-	}
-	for _, entry := range batch {
-		if err := ctx.Err(); err != nil {
-			return rollback(err)
-		}
-		path := filepath.FromSlash(entry.key)
-		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
-			return rollback(err)
-		}
-		dst, err := root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
-			return rollback(fmt.Errorf("cannot install %s: %w", entry.key, err))
-		}
-		added = append(added, entry.key)
-		_, err = dst.WriteString(entry.text)
-		if err = errors.Join(err, dst.Close()); err != nil {
-			return rollback(err)
-		}
-	}
-	if err := ctx.Err(); err != nil {
-		return rollback(err)
-	}
-	if err := s.save(); err != nil {
-		return rollback(err)
-	}
-	return added, nil
+	return createBatch(ctx, s.root, ".usemine", batch, s.save)
 }
