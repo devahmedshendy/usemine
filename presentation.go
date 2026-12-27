@@ -8,11 +8,6 @@ import (
 	"strings"
 )
 
-func splitKey(key string) (string, string) {
-	parts := strings.SplitN(key, "/", 3)
-	return parts[0] + "/" + parts[1], parts[2]
-}
-
 func withoutSuffix(s, suffix string) string {
 	if len(s) > len(suffix) && strings.EqualFold(s[len(s)-len(suffix):], suffix) {
 		return s[:len(s)-len(suffix)]

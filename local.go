@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -34,4 +35,24 @@ func localPath(root *os.Root, key string) (string, bool, error) {
 		}
 	}
 	return "", false, nil
+}
+
+func readCurrent(root *os.Root, key string) (string, string, error) {
+	path, exists, err := localPath(root, key)
+	if err != nil {
+		return "", "", err
+	}
+	if !exists {
+		return "", "", errors.New("File missing. Run outdated again.")
+	}
+	f, err := root.Open(path)
+	if err != nil {
+		return "", "", err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if len(data) > 1<<20 {
+		return "", "", errors.New("Local file exceeds 1 MiB.")
+	}
+	return path, string(data), err
 }

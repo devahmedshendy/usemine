@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -140,7 +139,7 @@ func (b *browser) showContent(f file, text string) {
 		b.show("Recorded revision\n\n" + clean(text))
 		return
 	}
-	_, old, err := b.readCurrent(f.Name)
+	_, old, err := readCurrent(b.local.root, f.Name)
 	if err != nil {
 		s.action = "Retry"
 		b.show(clean(err.Error()))
@@ -153,26 +152,6 @@ func (b *browser) showContent(f file, text string) {
 		diff = "Content already matches. Update the recorded revision."
 	}
 	b.show(clean(diff))
-}
-
-func (b *browser) readCurrent(key string) (string, string, error) {
-	path, exists, err := localPath(b.local.root, key)
-	if err != nil {
-		return "", "", err
-	}
-	if !exists {
-		return "", "", errors.New("File missing. Run outdated again.")
-	}
-	f, err := b.local.root.Open(path)
-	if err != nil {
-		return "", "", err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
-	if len(data) > 1<<20 {
-		return "", "", errors.New("Local file exceeds 1 MiB.")
-	}
-	return path, string(data), err
 }
 
 func (b *browser) inspectEnter() tea.Cmd {
@@ -234,53 +213,11 @@ func (b *browser) applyChange(f file) error {
 	if !ok {
 		return errors.New("preview not loaded")
 	}
-	m, err := readManifest(filepath.Join(s.dir, "usemine.json"))
-	if err != nil {
-		return err
-	}
-	stale := errors.New("installation changed since inspection")
-	if m.Instructions[f.Name] != s.recorded[f.Name] {
-		return stale
-	}
-	if s.action == "Restore" {
-		_, exists, err := localPath(b.local.root, f.Name)
-		if err != nil {
-			return err
+	return withProjectChange(s.dir, func(state *projectState) error {
+		recorded := s.recorded[f.Name]
+		if s.action == "Restore" {
+			return state.restore(f, recorded, text)
 		}
-		if exists {
-			return stale
-		}
-		repo, name := splitKey(f.Name)
-		_, err = install(s.dir, repo, []file{{Name: name, SHA: f.SHA}}, func(request file) (string, error) {
-			if request.SHA != f.SHA {
-				return "", stale
-			}
-			return text, nil
-		})
-		return err
-	}
-	path, current, err := b.readCurrent(f.Name)
-	if err != nil {
-		return err
-	}
-	if current != s.original {
-		return stale
-	}
-	// Keep the old file until the new content and manifest have both been written.
-	return removeBatch(s.dir, b.local.root, []string{path}, func() error {
-		dst, err := b.local.root.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
-		if err != nil {
-			return err
-		}
-		_, writeErr := dst.WriteString(text)
-		err = errors.Join(writeErr, dst.Close())
-		if err == nil {
-			m.Instructions[f.Name] = revision{SHA: f.SHA}
-			err = writeManifest(s.dir, m)
-		}
-		if err != nil {
-			return errors.Join(err, b.local.root.Remove(path))
-		}
-		return nil
+		return state.update(f, recorded, s.original, text)
 	})
 }

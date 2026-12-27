@@ -4,14 +4,12 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
 
 func listInstructions(dir string, out io.Writer) error {
-	m, err := readManifest(filepath.Join(dir, "usemine.json"))
+	m, missing, err := readInventory(dir)
 	if err != nil {
 		return err
 	}
@@ -21,19 +19,10 @@ func listInstructions(dir string, out io.Writer) error {
 		return err
 	}
 
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
 	labels := map[string]string{}
 	for key := range m.Instructions {
-		_, exists, err := localPath(root, key)
-		if err != nil {
-			return err
-		}
 		labels[key] = "Installed"
-		if !exists {
+		if missing[key] {
 			labels[key] = "Missing"
 		}
 	}

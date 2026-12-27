@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -31,7 +29,7 @@ type updateReport struct {
 
 func (report *updateReport) check(ctx context.Context, dir string, gh github, out io.Writer, p *progress) error {
 	defer p.finish()
-	m, err := readManifest(filepath.Join(dir, "usemine.json"))
+	m, missing, err := readInventory(dir)
 	if err != nil {
 		return err
 	}
@@ -39,29 +37,18 @@ func (report *updateReport) check(ctx context.Context, dir string, gh github, ou
 		_, err = fmt.Fprintln(out, "No instructions installed.")
 		return err
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-
 	labels := map[string]string{}
 	pending := map[string][]string{}
 	for key := range m.Instructions {
-		_, exists, err := localPath(root, key)
-		if err != nil {
-			return err
-		}
-		parts := strings.SplitN(key, "/", 3)
-		repo := parts[0] + "/" + parts[1]
+		repo, name := splitKey(key)
 		if !slug.MatchString(repo) {
 			return fmt.Errorf("invalid repository %q", repo)
 		}
-		if !exists {
+		if missing[key] {
 			labels[key] = "Missing"
 			continue
 		}
-		pending[repo] = append(pending[repo], parts[2])
+		pending[repo] = append(pending[repo], name)
 	}
 	absent := len(labels)
 	updates, removed := 0, 0

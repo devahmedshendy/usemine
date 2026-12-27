@@ -98,3 +98,42 @@ func focusInspection(t *testing.T, b *browser, key string) {
 	}
 	t.Fatalf("cannot find %s", key)
 }
+
+// Reviewing a change does not reserve the project. Confirmation must preserve
+// installations made after the report was displayed.
+func TestInspectPreservesInstallDuringReview(t *testing.T) {
+	t.Attr("capability", "Outdated")
+	t.Attr("property", "Changes confirmed after review preserve instructions installed while the review was open.")
+	for _, tc := range []struct{ action, key, done string }{
+		{"Update", "a/lib/roles/one.md", "Updated"},
+		{"Uninstall", "a/lib/two.md", "Uninstalled"},
+		{"Restore", "b/lib/two.md", "Restored"},
+	} {
+		t.Run(tc.action, func(t *testing.T) {
+			dir, b, _ := inspectFixture(t)
+			focusInspection(t, b, tc.key)
+			if tc.action == "Uninstall" {
+				press(b, tea.KeyEnter)
+			} else {
+				loadFocused(t, b)
+			}
+			fresh := file{Name: "roles/one.md", SHA: strings.Repeat("d", 40)}
+			if _, err := install(dir, "c/lib", []file{fresh}, func(file) (string, error) { return "new arrival", nil }); err != nil {
+				t.Fatal(err)
+			}
+			if tc.action == "Uninstall" {
+				press(b, 'y')
+			} else {
+				press(b, tea.KeyEnter)
+			}
+			if b.previewText != tc.done {
+				t.Fatalf("expected %s, got %q", tc.done, b.previewText)
+			}
+			m, err := readManifest(filepath.Join(dir, "usemine.json"))
+			key := "c/lib/" + fresh.Name
+			if err != nil || m.Instructions[key].SHA != fresh.SHA || readText(t, dir, ".usemine", key) != "new arrival" {
+				t.Fatalf("installation changed during %s: %v, %v", tc.action, m, err)
+			}
+		})
+	}
+}

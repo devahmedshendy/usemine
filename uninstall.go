@@ -38,14 +38,13 @@ func (l *localSelection) preview(key string) string {
 }
 
 func uninstallBrowser(ctx context.Context, root *os.Root, m manifest) (*browser, error) {
-	local := &localSelection{root: root, missing: map[string]bool{}}
+	missing, err := missingFiles(root, m)
+	if err != nil {
+		return nil, err
+	}
+	local := &localSelection{root: root, missing: missing}
 	var files []file
 	for _, key := range slices.Sorted(maps.Keys(m.Instructions)) {
-		_, exists, err := localPath(root, key)
-		if err != nil {
-			return nil, err
-		}
-		local.missing[key] = !exists
 		files = append(files, file{Name: key, SHA: m.Instructions[key].SHA})
 	}
 	b := newBrowser(ctx, github{}, "Uninstall", files)
@@ -77,23 +76,19 @@ func (m *browser) reviewKey(k tea.KeyPressMsg) tea.Cmd {
 }
 
 func runUninstall(ctx context.Context, dir string) error {
-	m, err := readManifest(filepath.Join(dir, "usemine.json"))
+	state, err := openProjectState(dir)
 	if err != nil {
 		return err
 	}
-	if len(m.Instructions) == 0 {
+	defer state.close()
+	if len(state.manifest.Instructions) == 0 {
 		fmt.Println("No instructions installed.")
 		return nil
 	}
 	if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stdout.Fd()) {
 		return errors.New("uninstall requires an interactive terminal")
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	b, err := uninstallBrowser(ctx, root, m)
+	b, err := uninstallBrowser(ctx, state.root, state.manifest)
 	if err != nil {
 		return err
 	}
@@ -124,15 +119,17 @@ func uninstall(dir string, local *localSelection, chosen []file) error {
 	if len(chosen) == 0 {
 		return nil
 	}
-	m, err := readManifest(filepath.Join(dir, "usemine.json"))
-	if err != nil {
-		return err
-	}
+	return withProjectChange(dir, func(state *projectState) error {
+		return state.uninstall(local.missing, chosen)
+	})
+}
+
+func (s *projectState) uninstall(missingAtReview map[string]bool, chosen []file) error {
 	var paths []string
 	for _, f := range chosen {
-		rev, tracked := m.Instructions[f.Name]
-		missing, seen := local.missing[f.Name]
-		path, exists, err := localPath(local.root, f.Name)
+		rev, tracked := s.manifest.Instructions[f.Name]
+		missing, seen := missingAtReview[f.Name]
+		path, exists, err := localPath(s.root, f.Name)
 		if err != nil {
 			return err
 		}
@@ -142,12 +139,12 @@ func uninstall(dir string, local *localSelection, chosen []file) error {
 		if exists {
 			paths = append(paths, path)
 		}
-		delete(m.Instructions, f.Name)
+		delete(s.manifest.Instructions, f.Name)
 	}
 	if len(paths) == 0 {
-		return writeManifest(dir, m)
+		return s.save()
 	}
-	return removeBatch(dir, local.root, paths, func() error { return writeManifest(dir, m) })
+	return removeBatch(s.dir, s.root, paths, s.save)
 }
 
 func removeBatch(dir string, root *os.Root, paths []string, commit func() error) error {
