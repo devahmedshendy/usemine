@@ -62,3 +62,18 @@ jobs:
         env:
           GORELEASER_CURRENT_TAG: ${{ github.event_name == 'workflow_dispatch' && format('v{0}', inputs.version) || github.ref_name }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  homebrew:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Request an immediate Homebrew update
+        env:
+          GH_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        run: |
+          if [[ -z "$GH_TOKEN" ]]; then
+            echo "The tap will pick up the release on its daily schedule."
+            exit 0
+          fi
+          gh workflow run usemine.yml --repo devahmedshendy/homebrew-tap --ref main

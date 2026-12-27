@@ -7,6 +7,15 @@ their authors update them.
 > **Early development** — UseMine is usable today. Commands, behavior, and
 > the way files are stored may change between releases.
 
+## Install with Homebrew
+
+```sh
+brew install devahmedshendy/tap/usemine
+usemine --version
+```
+
+To upgrade, run `brew update` followed by `brew upgrade usemine`.
+
 ## Install from source
 
 With Go 1.27.5 or later, run the following from the root of this repository.
