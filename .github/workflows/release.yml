@@ -14,7 +14,7 @@ permissions:
   contents: read
 
 jobs:
-  verify:
+  validate:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -30,12 +30,10 @@ jobs:
             VERSION="${GITHUB_REF_NAME#v}"
           fi
           USEMINE_VERSION="$VERSION" sh scripts/release.sh --validate
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-      - run: go mod verify
-      - run: go vet ./...
-      - run: go test -count=1 ./...
+
+  verify:
+    needs: validate
+    uses: ./.github/workflows/cross-platform.yml
 
   publish:
     needs: verify
