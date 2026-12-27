@@ -106,11 +106,18 @@ func TestCLIListsV010ProjectWithoutChangingIt(t *testing.T) {
 
 func TestCLIListStatus(t *testing.T) {
 	t.Attr("capability", "List")
-	t.Attr("property", "Every tracked instruction appears once with its correct local status.")
+	t.Attr("property", "List reports only tracked instructions, each once with its correct local status, preserving the manifest and untracked files.")
 	list := listCLI(t)
 	cases := 0
 	rapid.Check(t, func(rt *rapid.T) {
 		dir := t.TempDir()
+		untracked := filepath.Join(dir, ".usemine", "sample", "library", "local.md")
+		if err := os.MkdirAll(filepath.Dir(untracked), 0755); err != nil {
+			rt.Fatal(err)
+		}
+		if err := os.WriteFile(untracked, []byte("local notes"), 0644); err != nil {
+			rt.Fatal(err)
+		}
 		count := rapid.IntRange(0, 10).Draw(rt, "count")
 		tracked := map[string]map[string]string{}
 		want := map[string]int{}
@@ -146,6 +153,11 @@ func TestCLIListStatus(t *testing.T) {
 		}
 		if got := listRows(out); !maps.Equal(got, want) {
 			rt.Fatalf("got %v, want %v", got, want)
+		}
+		for path, expected := range map[string]string{untracked: "local notes", filepath.Join(dir, "usemine.json"): string(data)} {
+			if body, err := os.ReadFile(path); err != nil || string(body) != expected {
+				rt.Fatalf("list changed %s: %v", path, err)
+			}
 		}
 		cases++
 	})
