@@ -57,32 +57,49 @@ func (g github) list(ctx context.Context, name string) (string, []file, error) {
 	if !strings.HasSuffix(strings.ToLower(name), ".usemine") {
 		repo += ".usemine"
 	}
-	body, err := g.get(ctx, repo+"/git/trees/HEAD?recursive=1", "application/vnd.github+json")
+	files, err := g.tree(ctx, repo)
 	if errors.Is(err, missing) && repo != name {
 		repo = name
-		body, err = g.get(ctx, repo+"/git/trees/HEAD?recursive=1", "application/vnd.github+json")
+		files, err = g.tree(ctx, repo)
 	}
 	if err != nil {
-		return "", nil, fmt.Errorf("cannot open %s: %w", name, err)
+		return "", nil, fmt.Errorf("cannot open %s: %w", repo, err)
+	}
+	return repo, files, nil
+}
+
+// A tracked repository must be checked by its exact name, without search aliases.
+func (g github) tree(ctx context.Context, repo string) ([]file, error) {
+	body, err := g.get(ctx, repo+"/git/trees/HEAD?recursive=1", "application/vnd.github+json")
+	if err != nil {
+		return nil, err
 	}
 	defer body.Close()
+	return decodeTree(body)
+}
+
+func decodeTree(body io.Reader) ([]file, error) {
 	var entries struct {
 		Tree      []file
 		Truncated bool
 	}
 	var files []file
-	if err = json.NewDecoder(body).Decode(&entries); err != nil {
-		return "", nil, err
+	decoder := json.NewDecoder(body)
+	if err := decoder.Decode(&entries); err != nil {
+		return nil, err
 	}
-	if entries.Truncated {
-		return "", nil, errors.New("GitHub returned an incomplete repository tree")
+	if decoder.Decode(new(any)) != io.EOF || entries.Truncated || entries.Tree == nil {
+		return nil, errors.New("GitHub returned an incomplete repository tree")
 	}
 	for _, f := range entries.Tree {
+		if f.Name == "" || f.Type == "" || (f.Type == "blob" && f.Mode == "") {
+			return nil, errors.New("invalid GitHub tree entry")
+		}
 		if f.Type == "blob" && (f.Mode == "100644" || f.Mode == "100755") && strings.HasSuffix(strings.ToLower(f.Name), ".md") {
 			files = append(files, f)
 		}
 	}
-	return repo, files, nil
+	return files, nil
 }
 
 // Repository text must not send control sequences to the terminal.

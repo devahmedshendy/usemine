@@ -63,10 +63,10 @@ func TestUninstallReport(t *testing.T) {
 		t.Fatal(err)
 	}
 	var out strings.Builder
-	if err := reportUninstall(&out, chosen); err != nil {
+	if err := b.local.reportUninstall(&out, chosen); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != "Uninstalled 2\n  ✓ a/lib/roles/one.md\n  ✓ b/lib/two.md\n" {
+	if out.String() != "@a\n\n  Uninstalled  roles/one\n\n@b\n\n  Uninstalled  two\n\n2 uninstalled\n" {
 		t.Fatal(out.String())
 	}
 }

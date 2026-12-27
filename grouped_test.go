@@ -29,6 +29,7 @@ func TestPropertyGroupedInstructions(t *testing.T) {
 				b.local.missing[key] = rapid.Bool().Draw(rt, "missing")
 			}
 		}
+		b.local.titles = repositoryHeadings(keys)
 		b.cursor = rapid.IntRange(0, len(keys)-1).Draw(rt, "cursor")
 		height := rapid.IntRange(4, 24).Draw(rt, "height")
 		rows := b.instructionRows(48, height)
@@ -40,23 +41,27 @@ func TestPropertyGroupedInstructions(t *testing.T) {
 		previous := -1
 		for i, row := range rows {
 			line := ansi.Strip(row)
-			if header, ok := strings.CutPrefix(line, "▼ "); ok {
-				if header == repo || i+1 == len(rows) || strings.HasPrefix(ansi.Strip(rows[i+1]), "▼ ") {
+			if header, ok := strings.CutPrefix(line, "@"); ok {
+				header = strings.ReplaceAll(header, " / ", "/")
+				if header == "owner" {
+					header = "owner/lib0"
+				}
+				if header == repo || i+1 == len(rows) || strings.HasPrefix(ansi.Strip(rows[i+1]), "@") {
 					rt.Fatalf("invalid header: %v", rows)
 				}
 				repo = header
 				continue
 			}
-			fields := strings.Fields(line)
+			fields := strings.Fields(strings.Replace(line, "[ ]", "[_]", 1))
 			active := fields[0] == "›"
 			if active {
 				fields = fields[1:]
 				focused++
 			}
-			key := repo + "/" + fields[1] + ".md"
+			key := repo + "/" + fields[len(fields)-1] + ".md"
 			index := slices.Index(keys, key)
 			if index < 0 || (previous >= 0 && index != previous+1) || active != (index == b.cursor) ||
-				(fields[0] == "✓") != b.selected[key] || strings.HasSuffix(line, " (missing)") != b.local.missing[key] {
+				(fields[0] == "[✓]") != b.selected[key] || strings.Contains(line, "Missing  ") != b.local.missing[key] {
 				rt.Fatalf("unexpected row %q under %q: %v", line, repo, rows)
 			}
 			previous = index
@@ -81,6 +86,7 @@ func FuzzGroupedInstructions(f *testing.F) {
 		for _, entry := range files {
 			b.local.missing[entry.Name] = true
 		}
+		b.local.titles = headings{"a/lib": "@a", "b/lib": "@b"}
 		b.Init()
 		selected := map[string]bool{}
 		keys := []rune{tea.KeyUp, tea.KeyDown, tea.KeySpace, 'a', 'b', tea.KeyBackspace, 'z'}

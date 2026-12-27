@@ -49,15 +49,15 @@ func TestListTrackedInstructions(t *testing.T) {
 	if err := listInstructions(dir, &out); err != nil {
 		t.Fatal(err)
 	}
-	const want = `a/library.useMine
-  ├── roles/
-  │   ├── notes.md (missing)
-  │   └── sub/
-  │       └── manager.md
-  └── team lead.md
+	const want = `@a
 
-z/library
-  └── notes.md
+  Missing    roles/notes
+  Installed  roles/sub/manager
+  Installed  team lead
+
+@z
+
+  Installed  notes
 
 4 instructions from 2 repositories
 `
@@ -79,7 +79,7 @@ func TestListMissingInstallation(t *testing.T) {
 	if err := listInstructions(dir, &out); err != nil {
 		t.Fatal(err)
 	}
-	if out.String() != testRepo+"\n  └── one.md (missing)\n\n1 instruction from 1 repository\n" {
+	if out.String() != "@owner\n\n  Missing  one\n\n1 instruction from 1 repository\n" {
 		t.Fatal(out.String())
 	}
 }
@@ -108,8 +108,8 @@ func TestPropertyListMarksOnlyMissingFiles(t *testing.T) {
 			leaf := name + ".md"
 			key := testRepo + "/" + rapid.SampledFrom([]string{"", "roles/", "roles/team/"}).Draw(rt, "folder") + leaf
 			m.Instructions[key] = revision{SHA: strings.Repeat("a", 40)}
-			missing[leaf] = rapid.Bool().Draw(rt, "missing")
-			if !missing[leaf] {
+			missing[key] = rapid.Bool().Draw(rt, "missing")
+			if !missing[key] {
 				path := filepath.Join(dir, ".usemine", key)
 				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 					rt.Fatal(err)
@@ -126,12 +126,19 @@ func TestPropertyListMarksOnlyMissingFiles(t *testing.T) {
 		if err := listInstructions(dir, &out); err != nil {
 			rt.Fatal(err)
 		}
-		for leaf, absent := range missing {
-			line := "── " + leaf
+		for key, absent := range missing {
+			status := "Installed"
 			if absent {
-				line += " (missing)"
+				status = "Missing"
 			}
-			if strings.Count(out.String(), line+"\n") != 1 {
+			line := strings.TrimSuffix(strings.TrimPrefix(key, testRepo+"/"), ".md")
+			matches := 0
+			for _, row := range strings.Split(out.String(), "\n") {
+				if strings.Join(strings.Fields(row), " ") == status+" "+line {
+					matches++
+				}
+			}
+			if matches != 1 {
 				rt.Fatalf("expected one %q in %q", line, out.String())
 			}
 		}

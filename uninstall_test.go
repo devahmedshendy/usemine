@@ -45,7 +45,7 @@ func removalFixture(t *testing.T) (string, *browser) {
 
 func TestUninstallReview(t *testing.T) {
 	dir, b := removalFixture(t)
-	if b.previewText != "edited" || !strings.Contains(b.View().Content, "(missing)") {
+	if b.previewText != "edited" || !strings.Contains(b.View().Content, "Missing") {
 		t.Fatal(b.View().Content)
 	}
 	b.Update(tea.KeyPressMsg{Code: tea.KeySpace})
@@ -59,7 +59,7 @@ func TestUninstallReview(t *testing.T) {
 	b.Update(tea.KeyPressMsg{Code: tea.KeySpace})
 	b.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	review := b.View().Content
-	if b.confirmed || !strings.Contains(review, "a/lib/roles/one.md") || !strings.Contains(review, "b/lib/two.md (missing)") {
+	if b.confirmed || !strings.Contains(review, "@a") || !strings.Contains(review, "roles/one") || !strings.Contains(review, "Untrack missing  two") {
 		t.Fatal(review)
 	}
 	b.Update(tea.KeyPressMsg{Code: 'y', Text: "y"})
@@ -177,18 +177,18 @@ func TestGroupedInstructions(t *testing.T) {
 	_, b := removalFixture(t)
 	rows := func(h int) string { return strings.Join(b.instructionRows(48, h), "\n") }
 	got := rows(12)
-	if strings.Count(got, "▼ a/lib") != 1 || strings.Count(got, "▼ b/lib") != 1 ||
+	if strings.Count(got, "@a") != 1 || strings.Count(got, "@b") != 1 ||
 		strings.Count(got, "roles/one") != 2 || strings.Contains(got, "lib/roles") ||
-		!strings.Contains(got, "two (missing)") {
+		!strings.Contains(got, "Missing  two") {
 		t.Fatal(got)
 	}
 	b.Update(tea.KeyPressMsg{Code: tea.KeySpace})
 	b.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if strings.Contains(rows(4), "▼ b/lib") {
+	if strings.Contains(rows(4), "@b") {
 		t.Fatal("orphan header", rows(4))
 	}
 	b.Update(tea.KeyPressMsg{Code: tea.KeyDown})
-	if !strings.Contains(rows(4), "▼ b/lib") || !strings.Contains(rows(4), "› ○ roles/one") ||
+	if !strings.Contains(rows(4), "@b") || !strings.Contains(rows(4), "› [ ] roles/one") ||
 		b.previewText != "b/libroles/one.md" {
 		t.Fatal(rows(4), b.previewText)
 	}
@@ -196,7 +196,7 @@ func TestGroupedInstructions(t *testing.T) {
 	for _, r := range "a/lib" {
 		b.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
 	}
-	if strings.Contains(rows(12), "b/lib") || !strings.Contains(rows(12), "✓ roles/one") ||
+	if strings.Contains(rows(12), "@b") || !strings.Contains(rows(12), "[✓] roles/one") ||
 		len(b.chosen()) != 2 {
 		t.Fatal(rows(12), b.chosen())
 	}

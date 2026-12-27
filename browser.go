@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/textinput"
@@ -22,10 +23,11 @@ type browser struct {
 	input                 textinput.Model
 	pane                  viewport.Model
 	cache                 map[string]string
-	pending               map[string]bool
+	pending               map[string]func() (string, error)
 	selected              map[string]bool
 	confirmed             bool
 	local                 *localSelection
+	inspect               *inspection
 	reviewing             bool
 	previewText           string
 }
@@ -39,7 +41,7 @@ func newBrowser(ctx context.Context, gh github, repo string, files []file) *brow
 	m := &browser{
 		ctx: ctx, gh: gh, repo: repo, files: files, results: files,
 		input: textinput.New(), pane: viewport.New(),
-		cache: make(map[string]string), pending: make(map[string]bool), selected: make(map[string]bool),
+		cache: make(map[string]string), pending: make(map[string]func() (string, error)), selected: make(map[string]bool),
 	}
 	m.input.Placeholder = "Filter by name"
 	m.input.Prompt = "Search  "
@@ -73,12 +75,16 @@ func (m *browser) selectFile() tea.Cmd {
 		return nil
 	}
 	f := m.results[m.cursor]
-	if m.local != nil {
+	if m.inspect != nil {
+		if m.inspect.selectLocal(m, f) {
+			return nil
+		}
+	} else if m.local != nil {
 		m.show(m.local.preview(f.Name))
 		return nil
 	}
 	if text, ok := m.cache[f.SHA]; ok {
-		m.show(clean(text))
+		m.showContent(f, text)
 		return nil
 	}
 	m.show("Loading…")
@@ -99,15 +105,23 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pane.SetHeight(max(1, v.Height-6))
 		m.show(m.previewText)
 	case focus:
-		if len(m.results) == 0 || v.SHA != m.results[m.cursor].SHA || m.pending[v.SHA] {
+		if len(m.results) == 0 || v.SHA != m.results[m.cursor].SHA || m.pending[v.SHA] != nil {
 			return m, nil
 		}
 		if _, ok := m.cache[v.SHA]; ok {
 			return m, nil
 		}
-		m.pending[v.SHA] = true
+		repo := m.repo
+		if m.inspect != nil {
+			if !m.inspect.needsBlob(m.results[m.cursor].Name) {
+				return m, nil
+			}
+			repo, _ = splitKey(v.Name)
+		}
+		fetch := sync.OnceValues(func() (string, error) { return m.gh.blob(m.ctx, repo, file(v)) })
+		m.pending[v.SHA] = fetch
 		return m, func() tea.Msg {
-			s, err := m.gh.blob(m.ctx, m.repo, file(v))
+			s, err := fetch()
 			return loaded{v.SHA, s, err}
 		}
 	case loaded:
@@ -115,14 +129,31 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if v.err == nil {
 			m.cache[v.sha] = v.text
 		}
-		if len(m.results) > 0 && m.results[m.cursor].SHA == v.sha {
+		if len(m.results) > 0 && m.results[m.cursor].SHA == v.sha && !m.reviewing {
+			if m.inspect != nil && !m.inspect.needsBlob(m.results[m.cursor].Name) {
+				return m, nil
+			}
 			if v.err != nil {
-				m.show("Preview unavailable: " + v.err.Error())
+				if m.inspect != nil {
+					m.inspect.action = "Retry"
+				}
+				m.show("Preview unavailable: " + clean(v.err.Error()))
 			} else {
-				m.show(clean(v.text))
+				m.showContent(m.results[m.cursor], v.text)
 			}
 		}
 	case tea.KeyPressMsg:
+		if m.inspect != nil {
+			if m.inspect.confirming {
+				return m, m.confirmRemoval(v)
+			}
+			if v.Code == tea.KeyEnter {
+				return m, m.inspectEnter()
+			}
+			if v.Code == tea.KeySpace {
+				return m, nil
+			}
+		}
 		if m.reviewing {
 			return m, m.reviewKey(v)
 		}
@@ -145,11 +176,16 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.reviewing = true
 				m.pane.SetWidth(max(1, m.width))
 				m.pane.GotoTop()
-				var lines []string
+				labels := map[string]string{}
 				for _, f := range m.chosen() {
-					lines = append(lines, m.local.label(f.Name))
+					labels[f.Name] = "Remove"
+					if m.local.missing[f.Name] {
+						labels[f.Name] = "Untrack missing"
+					}
 				}
-				m.show(strings.Join(lines, "\n"))
+				var review strings.Builder
+				m.local.titles.render(&review, labels, nil)
+				m.show(strings.TrimSuffix(review.String(), "\n\n"))
 				return m, nil
 			}
 			m.confirmed = true
@@ -196,7 +232,12 @@ func (m *browser) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m *browser) left() int { return min(48, m.width*9/20) }
+func (m *browser) left() int {
+	if m.inspect != nil {
+		return min(58, max(29, m.width/2))
+	}
+	return min(48, m.width*9/20)
+}
 
 var accent = lipgloss.NewStyle().Foreground(lipgloss.Color("#55DCC8")).Bold(true)
 var subtle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9099AC"))
@@ -214,12 +255,26 @@ func (m *browser) View() tea.View {
 		return v
 	}
 	w, h := m.left(), m.pane.Height()
-	rows := []string{accent.Render(ansi.Truncate(fmt.Sprintf("Instructions  %d/%d", len(m.results), len(m.files)), w, "…"))}
+	title := "Search"
+	owner, _, _ := strings.Cut(m.repo, "/")
+	header := "@" + owner
+	if m.local != nil {
+		title = "Uninstall"
+		header = fmt.Sprintf("Instructions  %d/%d", len(m.results), len(m.files))
+	}
+	if m.inspect != nil {
+		title = "Outdated"
+	}
+	rows := []string{accent.Render(ansi.Truncate(header, w, "…"))}
 	rows = append(rows, m.instructionRows(w, h)...)
 	left := lipgloss.NewStyle().Width(w).Render(strings.Join(rows, "\n"))
 	heading := "Preview"
+	if m.inspect != nil && len(m.results) > 0 && m.inspect.labels[m.results[m.cursor].Name] == "Update available" {
+		heading = "Changes"
+	}
 	if len(m.results) > 0 {
-		heading += "  " + strings.ReplaceAll(clean(m.results[m.cursor].Name), "\n", " ")
+		_, name := m.displayPath(m.cursor)
+		heading += "  " + instructionName(name)
 	}
 	right := accent.Render(ansi.Truncate(heading, m.pane.Width(), "…")) + "\n" + m.pane.View()
 	divider := subtle.Render(strings.TrimSuffix(strings.Repeat(" │  \n", h+1), "\n"))
@@ -234,7 +289,19 @@ func (m *browser) View() tea.View {
 	if m.width >= 78 {
 		help += "  ↑↓ move  PgUp/PgDn scroll"
 	}
-	v.Content = accent.Render("UseMine") + "   " + ansi.Truncate(m.repo, m.width-11, "…") + "\n" +
+	if m.inspect != nil {
+		help = "↑↓ Move  Esc quit"
+		if m.inspect.action != "" {
+			help = "Enter " + m.inspect.action + "  " + help
+		}
+		if m.width >= 60 {
+			help += "  PgUp/PgDn scroll"
+		}
+		if m.inspect.confirming {
+			help = "Uninstall this instruction? [y/N]  Esc cancel"
+		}
+	}
+	v.Content = accent.Render("UseMine") + "   " + title + "\n" +
 		m.input.View() + "\n\n" + lipgloss.JoinHorizontal(lipgloss.Top, left, divider, right) + "\n\n" + subtle.Render(help)
 	return v
 }
@@ -243,10 +310,9 @@ func (m *browser) View() tea.View {
 func (m *browser) displayPath(i int) (repo, name string) {
 	key := m.results[i].Name
 	if m.local == nil {
-		return "", strings.ReplaceAll(clean(key), "\n", " ")
+		return "", key
 	}
-	parts := strings.SplitN(key, "/", 3)
-	return parts[0] + "/" + parts[1], parts[2]
+	return splitKey(key)
 }
 
 func (m *browser) instructionRows(w, h int) []string {
@@ -281,24 +347,26 @@ func (m *browser) instructionRows(w, h int) []string {
 			if len(rows)+2 > h {
 				break
 			}
-			rows = append(rows, subtle.Render(ansi.Truncate("▼ "+repo, w, "…")))
+			rows = append(rows, accent.Render(ansi.Truncate(m.local.titles[repo], w, "…")))
 			last = repo
 		}
 		key := m.results[i].Name
-		name = strings.TrimSuffix(name, ".md")
-		mark := "○ "
+		name = instructionName(name)
+		mark := "[ ] "
 		if m.selected[key] {
-			mark = "✓ "
+			mark = "[✓] "
 		}
-		if m.local != nil {
-			if m.local.missing[key] {
-				name += " (missing)"
-			}
-			if n := ansi.StringWidth(name) - (w - 6); n > 0 {
-				name = ansi.TruncateLeft(name, n, "…")
-			}
+		if m.local != nil && m.local.missing[key] {
+			mark += "Missing  "
 		}
-		label := mark + ansi.Truncate(name, w-5, "…")
+		if m.inspect != nil {
+			mark = m.inspect.labels[key] + "  "
+		}
+		available := w - 2 - ansi.StringWidth(mark)
+		if width := ansi.StringWidth(name); width > available {
+			name = ansi.TruncateLeft(name, width-available+1, "…")
+		}
+		label := mark + ansi.Truncate(name, available, "…")
 		if i == m.cursor {
 			rows = append(rows, accent.Render("› "+label))
 		} else {
@@ -306,4 +374,20 @@ func (m *browser) instructionRows(w, h int) []string {
 		}
 	}
 	return rows
+}
+
+// Called after the browser exits. A preview command may still be in flight.
+func (m *browser) installContent(f file) (string, error) {
+	if text, ok := m.cache[f.SHA]; ok {
+		return text, nil
+	}
+	fetch := m.pending[f.SHA]
+	if fetch == nil {
+		fetch = func() (string, error) { return m.gh.blob(m.ctx, m.repo, f) }
+	}
+	text, err := fetch()
+	if err == nil {
+		m.cache[f.SHA] = text
+	}
+	return text, err
 }

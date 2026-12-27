@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/term"
@@ -17,13 +18,7 @@ import (
 type localSelection struct {
 	root    *os.Root
 	missing map[string]bool
-}
-
-func (l *localSelection) label(key string) string {
-	if l.missing[key] {
-		return key + " (missing)"
-	}
-	return key
+	titles  headings
 }
 
 func (l *localSelection) preview(key string) string {
@@ -54,6 +49,7 @@ func uninstallBrowser(ctx context.Context, root *os.Root, m manifest) (*browser,
 		files = append(files, file{Name: key, SHA: m.Instructions[key].SHA})
 	}
 	b := newBrowser(ctx, github{}, "Uninstall", files)
+	local.titles = repositoryHeadings(slices.Collect(maps.Keys(m.Instructions)))
 	b.local = local
 	return b, nil
 }
@@ -108,19 +104,19 @@ func runUninstall(ctx context.Context, dir string) error {
 	if err := uninstall(dir, b.local, chosen); err != nil {
 		return err
 	}
-	return reportUninstall(os.Stdout, chosen)
+	return b.local.reportUninstall(os.Stdout, chosen)
 }
 
-func reportUninstall(out io.Writer, chosen []file) error {
-	if _, err := fmt.Fprintf(out, "Uninstalled %d\n", len(chosen)); err != nil {
-		return err
-	}
+func (l *localSelection) reportUninstall(out io.Writer, chosen []file) error {
+	labels := map[string]string{}
 	for _, f := range chosen {
-		if _, err := fmt.Fprintln(out, "  ✓", f.Name); err != nil {
-			return err
-		}
+		labels[f.Name] = "Uninstalled"
 	}
-	return nil
+	var b strings.Builder
+	l.titles.render(&b, labels, nil)
+	fmt.Fprintf(&b, "%d uninstalled\n", len(chosen))
+	_, err := io.WriteString(out, b.String())
+	return err
 }
 
 // Stage files until the manifest is committed so a failed batch can be restored.

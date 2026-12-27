@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +72,10 @@ func writeManifest(dir string, m manifest) error {
 }
 
 func install(dir, repo string, files []file, fetch func(file) (string, error)) ([]string, error) {
+	return installWithProgress(context.Background(), dir, repo, files, fetch, nil)
+}
+
+func installWithProgress(ctx context.Context, dir, repo string, files []file, fetch func(file) (string, error), p *progress) ([]string, error) {
 	m, err := readManifest(filepath.Join(dir, "usemine.json"))
 	if err != nil {
 		return nil, err
@@ -82,7 +87,7 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 	defer project.Close()
 	// Fetch all missing content before making any project changes.
 	type item struct{ key, text string }
-	var batch []item
+	var needed []file
 	seen := make(map[string]bool, len(files))
 	for _, f := range files {
 		key := repo + "/" + f.Name
@@ -105,6 +110,15 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 			f.SHA = m.Instructions[key].SHA
 			f.Size = 0
 		}
+		needed = append(needed, f)
+	}
+	batch := make([]item, 0, len(needed))
+	for i, f := range needed {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		key := repo + "/" + f.Name
+		p.show("Preparing instructions", i+1, len(needed), instructionName(f.Name))
 		text, err := fetch(f)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", key, err)
@@ -115,6 +129,10 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 	if len(batch) == 0 {
 		return nil, nil
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	p.show("Installing instructions…", 0, 0, "")
 	base := filepath.Join(dir, ".usemine")
 	if err := os.Mkdir(base, 0755); err != nil && !errors.Is(err, fs.ErrExist) {
 		return nil, err
@@ -136,6 +154,9 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 		return nil, cause
 	}
 	for _, entry := range batch {
+		if err := ctx.Err(); err != nil {
+			return rollback(err)
+		}
 		path := filepath.FromSlash(entry.key)
 		if err := root.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return rollback(err)
@@ -149,6 +170,9 @@ func install(dir, repo string, files []file, fetch func(file) (string, error)) (
 		if err = errors.Join(err, dst.Close()); err != nil {
 			return rollback(err)
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return rollback(err)
 	}
 	if err := writeManifest(dir, m); err != nil {
 		return rollback(err)

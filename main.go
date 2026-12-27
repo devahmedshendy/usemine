@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"os/signal"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -13,8 +15,18 @@ import (
 	"github.com/spf13/cobra"
 )
 
+func publicGitHub() github {
+	return github{&http.Client{Timeout: 15 * time.Second}, "https://api.github.com"}
+}
+
 func main() {
-	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true}
+	root := &cobra.Command{Use: "usemine", Short: "Browse agent instructions", SilenceUsage: true, SilenceErrors: true}
+	root.AddCommand(&cobra.Command{
+		Use: "outdated", Short: "Check for changes and optionally inspect individual instructions", Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runOutdated(cmd.Context(), ".", publicGitHub(), cmd.OutOrStdout())
+		},
+	})
 	root.AddCommand(&cobra.Command{
 		Use: "uninstall", Short: "Select and remove tracked instructions from the current project", Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -33,8 +45,15 @@ func main() {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			ctx, cancel := context.WithCancel(cmd.Context())
 			defer cancel()
-			gh := github{&http.Client{Timeout: 15 * time.Second}, "https://api.github.com"}
+			gh := publicGitHub()
+			p := terminalProgress()
+			owner, _, _ := strings.Cut(args[0], "/")
+			p.show("Loading instructions…", 0, 0, "@"+owner)
 			repo, files, err := gh.list(ctx, args[0])
+			p.finish()
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			if err != nil {
 				return err
 			}
@@ -55,24 +74,25 @@ func main() {
 				return err
 			}
 			chosen := m.chosen()
-			fmt.Printf("Installing %d in .usemine/%s/…\n", len(chosen), repo)
-			added, err := install(".", repo, chosen, func(f file) (string, error) {
-				if text, ok := m.cache[f.SHA]; ok {
-					return text, nil
-				}
-				return gh.blob(ctx, repo, f)
-			})
+			p = terminalProgress()
+			added, err := installWithProgress(ctx, ".", repo, chosen, m.installContent, p)
+			p.finish()
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Installed %d · Already installed %d\n", len(added), len(chosen)-len(added))
-			for _, name := range added {
-				fmt.Println("  ✓", name)
-			}
-			return nil
+			return reportInstall(cmd.OutOrStdout(), repo, chosen, added)
 		},
 	})
-	if err := root.Execute(); err != nil {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	if err := root.ExecuteContext(ctx); err != nil {
+		if errors.Is(err, context.Canceled) {
+			fmt.Fprintln(os.Stderr, "Canceled.")
+			os.Exit(130)
+		}
+		if !errors.Is(err, errIncomplete) {
+			fmt.Fprintln(os.Stderr, "Error:", err)
+		}
 		os.Exit(1)
 	}
 }

@@ -3,16 +3,12 @@ package main
 import (
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 )
-
-// Each key is a directory or a file (nil subtree).
-type instructionTree map[string]instructionTree
 
 func listInstructions(dir string, out io.Writer) error {
 	m, err := readManifest(filepath.Join(dir, "usemine.json"))
@@ -25,80 +21,34 @@ func listInstructions(dir string, out io.Writer) error {
 		return err
 	}
 
-	repos := instructionTree{}
-	for key := range m.Instructions {
-		parts := strings.SplitN(key, "/", 3)
-		if len(parts) != 3 || !fs.ValidPath(key) || clean(key) != key || strings.ContainsAny(key, "\\:\n\r") {
-			return fmt.Errorf("invalid instruction path in usemine.json: %q", key)
-		}
-		repo := parts[0] + "/" + parts[1]
-		path := append([]string{repo}, strings.Split(parts[2], "/")...)
-		tree := repos
-		for _, name := range path[:len(path)-1] {
-			child, exists := tree[name]
-			if !exists {
-				child = instructionTree{}
-				tree[name] = child
-			} else if child == nil {
-				return fmt.Errorf("conflicting instruction paths in usemine.json: %q", key)
-			}
-			tree = child
-		}
-		leaf := path[len(path)-1]
-		if tree[leaf] != nil {
-			return fmt.Errorf("conflicting instruction paths in usemine.json: %q", key)
-		}
-		tree[leaf] = nil
-	}
-
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	var b strings.Builder
-	for _, repo := range slices.Sorted(maps.Keys(repos)) {
-		fmt.Fprintln(&b, repo)
-		if err := repos[repo].render(&b, root, repo, "  "); err != nil {
+	labels := map[string]string{}
+	for key := range m.Instructions {
+		_, exists, err := localPath(root, key)
+		if err != nil {
 			return err
 		}
-		b.WriteByte('\n')
+		labels[key] = "Installed"
+		if !exists {
+			labels[key] = "Missing"
+		}
 	}
+	var b strings.Builder
+	titles := repositoryHeadings(slices.Collect(maps.Keys(labels)))
+	titles.render(&b, labels, nil)
+	total := len(titles)
 	instructions, repositories := "instructions", "repositories"
 	if count == 1 {
 		instructions = "instruction"
 	}
-	if len(repos) == 1 {
+	if total == 1 {
 		repositories = "repository"
 	}
-	fmt.Fprintf(&b, "%d %s from %d %s\n", count, instructions, len(repos), repositories)
+	fmt.Fprintf(&b, "%d %s from %d %s\n", count, instructions, total, repositories)
 	_, err = io.WriteString(out, b.String())
 	return err
-}
-
-func (tree instructionTree) render(b *strings.Builder, root *os.Root, dir, prefix string) error {
-	for i, name := range slices.Sorted(maps.Keys(tree)) {
-		branch, indent := "├── ", "│   "
-		if i == len(tree)-1 {
-			branch, indent = "└── ", "    "
-		}
-		path := dir + "/" + name
-		b.WriteString(prefix + branch + name)
-		if child := tree[name]; child != nil {
-			b.WriteString("/\n")
-			if err := child.render(b, root, path, prefix+indent); err != nil {
-				return err
-			}
-			continue
-		}
-		_, exists, err := localPath(root, path)
-		if err != nil {
-			return err
-		}
-		if !exists {
-			b.WriteString(" (missing)")
-		}
-		b.WriteByte('\n')
-	}
-	return nil
 }
