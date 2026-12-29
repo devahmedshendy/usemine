@@ -41,7 +41,7 @@ type record struct {
 	Changes []Change `json:"changes"`
 }
 
-func validate(changes []Change) error {
+func Validate(changes []Change) error {
 	if len(changes) == 0 {
 		return errors.New("empty journal")
 	}
@@ -93,7 +93,7 @@ func Read(root *os.Root) (Phase, []Change, error) {
 	if !utf8.Valid(data) || !json.Valid(data) || dec.Decode(&r) != nil || r.Version != 1 {
 		return Empty, nil, errors.New("invalid or unsupported journal")
 	}
-	if err := validate(r.Changes); err != nil {
+	if err := Validate(r.Changes); err != nil {
 		return Empty, nil, err
 	}
 	return phase, r.Changes, nil
@@ -102,7 +102,7 @@ func Read(root *os.Root) (Phase, []Change, error) {
 // Prepare publishes the complete plan before the caller may touch any target.
 // A leftover draft can only predate publication.
 func Prepare(root *os.Root, changes []Change) error {
-	if err := validate(changes); err != nil {
+	if err := Validate(changes); err != nil {
 		return err
 	}
 	phase, _, err := Read(root)
