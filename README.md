@@ -4,8 +4,10 @@ Browse Markdown instructions for AI coding agents in public GitHub repositories.
 Pick the files you want, install them in your project, and review changes as
 their authors update them.
 
-> **Early development** — UseMine is usable today. Commands, behavior, and
-> the way files are stored may change between releases.
+> **Development has ended.** This repository remains available for reference.
+> The [Agent Skills standard](https://agentskills.io/specification) and
+> [Skills CLI](https://github.com/vercel-labs/skills) now cover my original goal of
+> sharing and reusing instructions across projects and AI clients.
 
 ## Install with Homebrew
 
